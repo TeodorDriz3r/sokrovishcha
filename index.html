@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>⭐ Собери сокровища</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+    body {
+      background: #0a0f1e;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      font-family: Arial, sans-serif;
+    }
+    .game-wrapper {
+      background: #141a2b;
+      padding: 20px;
+      border-radius: 30px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.6);
+      text-align: center;
+    }
+    canvas {
+      display: block;
+      margin: 0 auto;
+      border-radius: 20px;
+      background: #1e2740;
+      box-shadow: inset 0 0 50px rgba(0,0,0,0.3);
+      cursor: none;
+    }
+    .info {
+      display: flex;
+      justify-content: space-between;
+      margin: 15px 10px 0;
+      color: #b6c8e6;
+      font-size: 22px;
+      font-weight: bold;
+      letter-spacing: 1px;
+    }
+    .info span {
+      background: #0f1629;
+      padding: 8px 20px;
+      border-radius: 40px;
+      border: 1px solid #2a3a5e;
+    }
+    .controls {
+      margin-top: 15px;
+      color: #8ba0c9;
+      font-size: 18px;
+      background: #0f1629;
+      padding: 12px 20px;
+      border-radius: 60px;
+      display: inline-block;
+      border: 1px solid #2a3a5e;
+    }
+    .controls kbd {
+      background: #2a3a5e;
+      color: #fff;
+      padding: 4px 14px;
+      border-radius: 30px;
+      font-weight: bold;
+      margin: 0 4px;
+    }
+    .btn-restart {
+      background: #4a6fa5;
+      border: none;
+      color: #fff;
+      font-size: 20px;
+      padding: 8px 30px;
+      border-radius: 60px;
+      cursor: pointer;
+      font-weight: bold;
+      transition: 0.2s;
+      margin-left: 15px;
+    }
+    .btn-restart:hover { background: #5f82bd; transform: scale(1.04); }
+  </style>
+</head>
+<body>
+
+<div class="game-wrapper">
+  <canvas id="gameCanvas" width="800" height="500"></canvas>
+  <div class="info">
+    <span>💎 <span id="scoreDisplay">0</span></span>
+    <span>❤️ <span id="livesDisplay">3</span></span>
+    <span>🛡️ <span id="shieldDisplay">0</span>с</span>
+    <button class="btn-restart" id="restartBtn">🔄 Новая игра</button>
+  </div>
+  <div class="controls">
+    <kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> – движение &nbsp;|&nbsp; <kbd>ПРОБЕЛ</kbd> – щит (1 сек)
+  </div>
+</div>
+
+<script>
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const scoreSpan = document.getElementById('scoreDisplay');
+  const livesSpan = document.getElementById('livesDisplay');
+  const shieldSpan = document.getElementById('shieldDisplay');
+
+  // Параметры игры
+  const W = 800, H = 500;
+  const PLAYER_SIZE = 24;
+  const GEM_SIZE = 16;
+  const ENEMY_SIZE = 20;
+  const MAX_LIVES = 3;
+
+  // Состояние игры
+  let player = { x: 400, y: 250, size: PLAYER_SIZE };
+  let gems = [];
+  let enemies = [];
+  let particles = [];
+  let score = 0;
+  let lives = MAX_LIVES;
+  let gameOver = false;
+  let shieldActive = false;
+  let shieldTimer = 0;
+  const SHIELD_DURATION = 60; // кадров (≈1 сек при 60fps)
+  let frame = 0;
+
+  // Управление
+  const keys = {
+    ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false,
+    Space: false
+  };
+
+  // Генерация алмазов
+  function spawnGem() {
+    gems.push({
+      x: 30 + Math.random() * (W - 60),
+      y: 30 + Math.random() * (H - 60),
+      size: GEM_SIZE,
+      pulse: 0
+    });
+  }
+
+  // Создание врага
+  function spawnEnemy() {
+    const side = Math.floor(Math.random() * 4);
+    let x, y;
+    if (side === 0) { x = -20; y = Math.random() * H; }
+    else if (side === 1) { x = W + 20; y = Math.random() * H; }
+    else if (side === 2) { x = Math.random() * W; y = -20; }
+    else { x = Math.random() * W; y = H + 20; }
+    const angle = Math.atan2(player.y - y, player.x - x);
+    const speed = 1.2 + Math.random() * 0.8;
+    enemies.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      size: ENEMY_SIZE,
+      hp: 1
+    });
+  }
+
+  // Частицы
+  function emitParticles(x, y, color, count = 20) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * 2 * Math.PI;
+      const speed = 1 + Math.random() * 4;
+      particles.push({
+        x, y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 1,
+        decay: 0.01 + Math.random() * 0.03,
+        size: 4 + Math.random() * 6,
+        color: color
+      });
+    }
+  }
+
+  // Сброс игры
+  function resetGame() {
+    player.x = 400; player.y = 250;
+    gems = [];
+    enemies = [];
+    particles = [];
+    score = 0;
+    lives = MAX_LIVES;
+    gameOver = false;
+    shieldActive = false;
+    shieldTimer = 0;
+    frame = 0;
+    // Начальные алмазы
+    for (let i = 0; i < 8; i++) spawnGem();
+    // Первые враги появятся через 2 секунды
+    updateDisplay();
+  }
+
+  // Обновление счётчиков
+  function updateDisplay() {
+    scoreSpan.textContent = score;
+    livesSpan.textContent = lives;
+    shieldSpan.textContent = shieldActive ? Math.ceil((SHIELD_DURATION - shieldTimer) / 60) : 0;
+  }
+
+  // Обработка столкновений
+  function dist(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  // Игровой цикл
+  function update() {
+    if (gameOver) return;
+    frame++;
+
+    // ---- Движение игрока ----
+    let dx = 0, dy = 0;
+    if (keys.ArrowUp) dy = -4.5;
+    if (keys.ArrowDown) dy = 4.5;
+    if (keys.ArrowLeft) dx = -4.5;
+    if (keys.ArrowRight) dx = 4.5;
+    // нормализация диагонали
+    if (dx !== 0 && dy !== 0) { dx *= 0.707; dy *= 0.707; }
+    player.x = Math.min(W - player.size/2, Math.max(player.size/2, player.x + dx));
+    player.y = Math.min(H - player.size/2, Math.max(player.size/2, player.y + dy));
+
+    // ---- Щит ----
+    if (keys.Space && !shieldActive && !gameOver) {
+      shieldActive = true;
+      shieldTimer = 0;
+    }
+    if (shieldActive) {
+      shieldTimer++;
+      if (shieldTimer >= SHIELD_DURATION) {
+        shieldActive = false;
+        shieldTimer = 0;
+      }
+    }
+
+    // ---- Сбор алмазов ----
+    for (let i = gems.length - 1; i >= 0; i--) {
+      const g = gems[i];
+      if (dist(player, g) < player.size/2 + g.size/2) {
+        score += 10;
+        emitParticles(g.x, g.y, '#f7dc6f', 25);
+        gems.splice(i, 1);
+        spawnGem(); // новый алмаз
+        // иногда появляется дополнительный
+        if (Math.random() < 0.3) spawnGem();
+        updateDisplay();
+      }
+    }
+    // Поддержание количества алмазов
+    while (gems.length < 8) spawnGem();
+
+    // ---- Движение врагов ----
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const e = enemies[i];
+      // двигаем к игроку
+      const angle = Math.atan2(player.y - e.y, player.x - e.x);
+      e.x += Math.cos(angle) * 1.8;
+      e.y += Math.sin(angle) * 1.8;
+
+      // столкновение с игроком
+      if (dist(player, e) < player.size/2 + e.size/2) {
+        if (shieldActive) {
+          // враг уничтожается щитом
+          emitParticles(e.x, e.y, '#ff6b6b', 30);
+          enemies.splice(i, 1);
+          score += 5;
+          updateDisplay();
+          continue;
+        } else {
+          // потеря жизни
+          lives--;
+          emitParticles(player.x, player.y, '#ff4757', 40);
+          updateDisplay();
+          if (lives <= 0) {
+            gameOver = true;
+            return;
+          }
+          // отбрасываем врага и делаем игрока неуязвимым? просто убираем врага
+          enemies.splice(i, 1);
+          continue;
+        }
+      }
+
+      // удаляем врагов за границами (далеко)
+      if (e.x < -100 || e.x > W + 100 || e.y < -100 || e.y > H + 100) {
+        enemies.splice(i, 1);
+      }
+    }
+
+    // ---- Спавн врагов ----
+    if (frame % 120 === 0 && enemies.length < 6) { // каждые 2 секунды
+      spawnEnemy();
+    }
+
+    // ---- Обновление частиц ----
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.05; // гравитация
+      p.life -= p.decay;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+
+    // ---- Проверка Game Over ----
+    if (lives <= 0) gameOver = true;
+
+    updateDisplay();
+  }
+
+  // Отрисовка
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+
+    // ---- Фоновый узор ----
+    ctx.fillStyle = '#1e2740';
+    ctx.fillRect(0, 0, W, H);
+    // звёзды
+    ctx.fillStyle = '#6a7fa0';
+    for (let i = 0; i < 60; i++) {
+      if (i % 2 === 0) continue; // просто для эффекта
+      const sx = (i * 31) % W, sy = (i * 17) % H;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1 + (i % 3), 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    // ---- Алмазы ----
+    gems.forEach(g => {
+      ctx.shadowColor = '#f7dc6f';
+      ctx.shadowBlur = 20;
+      ctx.fillStyle = '#f7dc6f';
+      ctx.beginPath();
+      // рисуем ромб
+      const s = g.size/2;
+      ctx.moveTo(g.x, g.y - s);
+      ctx.lineTo(g.x + s, g.y);
+      ctx.lineTo(g.x, g.y + s);
+      ctx.lineTo(g.x - s, g.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      // блик
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.beginPath();
+      ctx.arc(g.x - 3, g.y - 3, 4, 0, Math.PI*2);
+      ctx.fill();
+    });
+
+    // ---- Враги ----
+    enemies.forEach(e => {
+      ctx.shadowColor = '#ff4757';
+      ctx.shadowBlur = 20;
+      ctx.fillStyle = '#ff4757';
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.size/2, 0, Math.PI*2);
+      ctx.fill();
+      // злые глазки
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(e.x - 5, e.y - 4, 4, 0, Math.PI*2);
+      ctx.arc(e.x + 5, e.y - 4, 4, 0, Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle = '#000';
+      ctx.beginPath();
+      ctx.arc(e.x - 6, e.y - 6, 2, 0, Math.PI*2);
+      ctx.arc(e.x + 4, e.y - 6, 2, 0, Math.PI*2);
+      ctx.fill();
+    });
+
+    // ---- Игрок ----
+    ctx.shadowColor = shieldActive ? '#4fc3f7' : '#7bed9f';
+    ctx.shadowBlur = shieldActive ? 40 : 20;
+    // тело
+    ctx.fillStyle = shieldActive ? '#4fc3f7' : '#7bed9f';
+    ctx.beginPath();
+    ctx.arc(player.x, player.y, player.size/2, 0, Math.PI*2);
+    ctx.fill();
+    // глаза
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(player.x - 6, player.y - 4, 6, 0, Math.PI*2);
+    ctx.arc(player.x + 6, player.y - 4, 6, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = '#1e2740';
+    ctx.beginPath();
+    ctx.arc(player.x - 8, player.y - 6, 3, 0, Math.PI*2);
+    ctx.arc(player.x + 4, player.y - 6, 3, 0, Math.PI*2);
+    ctx.fill();
+    // улыбка
+    ctx.strokeStyle = '#1e2740';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(player.x, player.y + 2, 8, 0.1, Math.PI - 0.1);
+    ctx.stroke();
+
+    // ---- Щит ----
+    if (shieldActive) {
+      ctx.strokeStyle = 'rgba(79, 195, 247, 0.5)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.size/2 + 16, 0, Math.PI*2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // ---- Частицы ----
+    particles.forEach(p => {
+      ctx.globalAlpha = p.life;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI*2);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+
+    // ---- Game Over ----
+    if (gameOver) {
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 60px Arial';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('💀 Игра окончена', W/2, H/2 - 30);
+      ctx.font = '28px Arial';
+      ctx.fillText('Счёт: ' + score, W/2, H/2 + 50);
+      ctx.fillStyle = '#b6c8e6';
+      ctx.font = '22px Arial';
+      ctx.fillText('Нажмите "Новая игра"', W/2, H/2 + 110);
+    }
+
+    // ---- Подсказка (включить/выключить) ----
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.font = '14px Arial';
+    ctx.textAlign = 'left';
+    ctx.fillText('Стрелки — движение, ПРОБЕЛ — щит', 20, H - 15);
+  }
+
+  // Цикл анимации
+  function gameLoop() {
+    update();
+    draw();
+    requestAnimationFrame(gameLoop);
+  }
+
+  // ---- Обработчики клавиш ----
+  document.addEventListener('keydown', e => {
+    if (e.key === ' ') {
+      e.preventDefault();
+      keys.Space = true;
+    } else if (e.key.startsWith('Arrow')) {
+      e.preventDefault();
+      keys[e.key] = true;
+    }
+  });
+  document.addEventListener('keyup', e => {
+    if (e.key === ' ') {
+      e.preventDefault();
+      keys.Space = false;
+    } else if (e.key.startsWith('Arrow')) {
+      e.preventDefault();
+      keys[e.key] = false;
+    }
+  });
+
+  // ---- Перезапуск ----
+  document.getElementById('restartBtn').addEventListener('click', resetGame);
+
+  // ---- Старт ----
+  resetGame();
+  gameLoop();
+</script>
+</body>
+</html>
